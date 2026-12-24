@@ -11,4 +11,4 @@ A retro photobooth in your browser. No build step, and your photos never leave y
 
     python -m http.server 8000
 
-Then open http://localhost:8000
+Then open https://justsamriddhi.github.io/velvet-booth/
