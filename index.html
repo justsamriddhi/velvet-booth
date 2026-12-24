@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Velvet Booth</title>
+<link href="https://fonts.googleapis.com/css2?family=Limelight&family=DM+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--velvet:#4d0c1a;--fold:#6e1426;--paper:#f7eedc;--ink:#241417;--brass:#e3b45c}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 "DM Sans",system-ui,sans-serif;color:var(--paper);background:repeating-linear-gradient(90deg,var(--velvet) 0,var(--fold) 45px,var(--velvet) 90px);min-height:100vh}
+h1{font:400 clamp(38px,8vw,72px) Limelight,serif;text-align:center;color:var(--brass);margin:20px 0;text-shadow:0 0 18px #e3b45c88}
+main{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:24px;max-width:1100px;margin:auto;padding:0 16px 40px}
+.panel{background:var(--ink);border:3px solid var(--brass);border-radius:18px;padding:16px}
+.view{position:relative;aspect-ratio:4/3;background:#000;border-radius:10px;overflow:hidden}
+video{width:100%;height:100%;object-fit:cover}
+.over{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:16px;font:90px Limelight,serif;text-shadow:0 3px 12px #000;pointer-events:none}
+.over.msg{font:16px "DM Sans",sans-serif}
+.flash{animation:f .4s}@keyframes f{from{background:#fff}}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:14px 0}
+label{display:grid;gap:3px}
+select,input,button{font:inherit;padding:9px;border-radius:8px;border:1px solid var(--brass);background:var(--paper);color:var(--ink);min-width:0}
+button{cursor:pointer;font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid #fff}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+#shoot{background:var(--brass);flex:1;font-size:18px}
+#strip{display:block;max-width:100%;max-height:75vh;margin:0 auto 12px;box-shadow:0 10px 30px #000a;cursor:pointer}
+p{margin:8px 0;text-align:center}
+@media(max-width:760px){main{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<h1>Velvet Booth</h1>
+<main>
+<section class="panel">
+  <div class="view"><video id="video" autoplay playsinline muted></video><div id="over" class="over msg">Allow camera access, or upload photos below.</div></div>
+  <div class="opts">
+    <label>Photos<select id="count"><option>3</option><option selected>4</option><option>6</option><option>8</option></select></label>
+    <label>Timer<select id="timer"><option value="3">3 seconds</option><option value="5">5 seconds</option><option value="10">10 seconds</option></select></label>
+    <label>Filter<select id="filter"><option value="none">Natural</option><option value="bw">Black and white</option><option value="sepia">Sepia</option><option value="vintage">Faded film</option><option value="rose">Rosy</option></select></label>
+    <label>Frame<select id="frame"><option value="#f7eedc">Cream</option><option value="#ffffff">White</option><option value="#141012">Black</option><option value="#7a1028">Cherry</option><option value="#f4b8c8">Blush</option><option value="#b9d4e8">Baby blue</option></select></label>
+    <label>Stickers<select id="sticker"><option value="">None</option><option value="♥">Hearts</option><option value="★">Stars</option><option value="✿">Flowers</option></select></label>
+    <label>Caption<input id="caption" maxlength="30" value="best day ever"></label>
+    <label>Camera<select id="facing"><option value="user">Front</option><option value="environment">Back</option></select></label>
+  </div>
+  <div class="row">
+    <label class="row"><input type="checkbox" id="mirror" checked>Mirror</label>
+    <label class="row"><input type="checkbox" id="date" checked>Date</label>
+    <label class="row"><input type="checkbox" id="grain">Film grain</label>
+    <label class="row"><input type="checkbox" id="sound" checked>Sound</label>
+  </div>
+  <p class="row"><button id="shoot">Start shooting</button><button id="upload">Upload photos</button><button id="reset">Clear</button></p>
+  <input type="file" id="files" accept="image/*" multiple hidden>
+</section>
+<section class="panel">
+  <canvas id="strip"></canvas>
+  <p>Tap a photo on the strip to retake it.</p>
+  <p><button id="save" disabled>Download strip</button></p>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const video=$('video'),over=$('over'),strip=$('strip'),ctx=strip.getContext('2d');
+const W=1200,H=900,PAD=60,GAP=40,FOOT=220;
+let shots=[],busy=false,stream,audio,cache=new Map();
+const n=()=>+$('count').value, cols=()=>n()===8?2:1;
+const say=(t,msg)=>{over.textContent=t;over.classList.toggle('msg',!!msg)};
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+
+async function startCamera(){
+  stream?.getTracks().forEach(t=>t.stop());
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:$('facing').value,width:{ideal:1920},height:{ideal:1440}}});
+    video.srcObject=stream;say('');
+  }catch(e){stream=null;say('Camera unavailable. Allow access and reload (needs https or localhost), or upload photos.',true)}
+}
+function grab(src,w,h,mirror){
+  const c=document.createElement('canvas');c.width=W;c.height=H;
+  const g=c.getContext('2d'),s=Math.max(W/w,H/h);
+  g.imageSmoothingQuality='high';
+  if(mirror){g.translate(W,0);g.scale(-1,1)}
+  g.drawImage(src,(W-w*s)/2,(H-h*s)/2,w*s,h*s);
+  return c;
+}
+// Pixel-level filters so they also work in Safari
+function filtered(src){
+  const f=$('filter').value,grain=$('grain').checked,key=f+grain;
+  const hit=cache.get(src);if(hit?.key===key)return hit.c;
+  const c=document.createElement('canvas');c.width=W;c.height=H;
+  const g=c.getContext('2d');g.drawImage(src,0,0);
+  if(f!=='none'||grain){
+    const img=g.getImageData(0,0,W,H),d=img.data;
+    for(let i=0;i<d.length;i+=4){
+      let r=d[i],gr=d[i+1],b=d[i+2];const l=.3*r+.59*gr+.11*b;
+      if(f==='bw'){r=gr=b=(l-128)*1.15+128}
+      if(f==='sepia'){r=l*1.07+20;gr=l*.9+10;b=l*.7}
+      if(f==='vintage'){r=r*.85+38;gr=gr*.83+28;b=b*.72+35}
+      if(f==='rose'){r=r*1.04+12;gr=gr+4;b=b+10}
+      const z=grain?(Math.random()-.5)*28:0;
+      d[i]=r+z;d[i+1]=gr+z;d[i+2]=b+z;
+    }
+    g.putImageData(img,0,0);
+  }
+  cache.set(src,{key,c});return c;
+}
+const pos=i=>({x:PAD+(i%cols())*(W+GAP),y:PAD+Math.floor(i/cols())*(H+GAP)});
+function render(){
+  const rows=Math.ceil(n()/cols()),frame=$('frame').value;
+  strip.width=PAD*2+cols()*W+(cols()-1)*GAP;
+  strip.height=PAD+rows*(H+GAP)+FOOT;
+  ctx.fillStyle=frame;ctx.fillRect(0,0,strip.width,strip.height);
+  const ink=['#141012','#7a1028'].includes(frame)?'#f7eedc':'#241417';
+  for(let i=0;i<n();i++){
+    const {x,y}=pos(i);
+    if(shots[i])ctx.drawImage(filtered(shots[i]),x,y);
+    else{ctx.fillStyle='#8886';ctx.fillRect(x,y,W,H);ctx.fillStyle=ink;ctx.font='200px Limelight';ctx.textAlign='center';ctx.fillText(i+1,x+W/2,y+H/2+70)}
+    const s=$('sticker').value;
+    if(s){ctx.font='130px serif';ctx.textAlign='center';ctx.fillStyle=i%2?'#e3b45c':'#e0335a';ctx.fillText(s,i%2?x+40:x+W-40,y+90)}
+  }
+  ctx.fillStyle=ink;ctx.textAlign='center';
+  ctx.font='90px Limelight';
+  ctx.fillText($('caption').value,strip.width/2,strip.height-($('date').checked?120:85),strip.width-2*PAD);
+  if($('date').checked){ctx.font='45px "DM Sans"';ctx.fillText(new Date().toLocaleDateString(undefined,{day:'numeric',month:'long',year:'numeric'}),strip.width/2,strip.height-45)}
+  const full=Array.from({length:n()},(_,i)=>shots[i]).every(Boolean);
+  $('save').disabled=busy||!full;
+}
+function beep(f){
+  if(!$('sound').checked)return;
+  audio??=new AudioContext();
+  const o=audio.createOscillator(),v=audio.createGain();
+  o.frequency.value=f;v.gain.value=.08;o.connect(v).connect(audio.destination);
+  o.start();o.stop(audio.currentTime+.12);
+}
+async function shoot(list){
+  if(busy)return;
+  if(!stream||!video.videoWidth){say('Camera is not ready. Allow access or upload photos.',true);return}
+  busy=true;document.querySelectorAll('button,select').forEach(e=>e.disabled=true);
+  for(const i of list){
+    for(let t=+$('timer').value;t>0;t--){say(t);beep(600);await wait(1000)}
+    say('');beep(1200);
+    shots[i]=grab(video,video.videoWidth,video.videoHeight,$('mirror').checked);
+    over.classList.remove('flash');void over.offsetWidth;over.classList.add('flash');
+    render();await wait(700);
+  }
+  busy=false;document.querySelectorAll('button,select').forEach(e=>e.disabled=false);render();
+}
+const empty=()=>[...Array(n()).keys()].filter(i=>!shots[i]);
+$('shoot').onclick=()=>{let l=empty();if(!l.length){shots=[];l=empty()}render();shoot(l)};
+$('reset').onclick=()=>{shots=[];render()};
+strip.onclick=e=>{
+  const r=strip.getBoundingClientRect(),k=strip.width/r.width;
+  const px=(e.clientX-r.left)*k,py=(e.clientY-r.top)*k;
+  for(let i=0;i<n();i++){const {x,y}=pos(i);if(shots[i]&&px>x&&px<x+W&&py>y&&py<y+H)return shoot([i])}
+};
+$('upload').onclick=()=>$('files').click();
+$('files').onchange=async e=>{
+  for(const file of e.target.files){
+    const i=empty()[0];if(i===undefined)break;
+    try{const b=await createImageBitmap(file);shots[i]=grab(b,b.width,b.height,false)}
+    catch{say('Could not open that file. Try a JPG or PNG.',true)}
+  }
+  e.target.value='';render();
+};
+$('save').onclick=()=>strip.toBlob(b=>{
+  const a=document.createElement('a');a.href=URL.createObjectURL(b);
+  a.download='velvet-booth.png';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+},'image/png');
+['count','filter','frame','sticker','date','grain','caption'].forEach(id=>$(id).addEventListener('input',render));
+const mirrorView=()=>video.style.transform=$('mirror').checked?'scaleX(-1)':'';
+$('mirror').onchange=mirrorView;$('facing').onchange=startCamera;
+mirrorView();render();document.fonts.ready.then(render);startCamera();
+</script>
+</body>
+</html>
